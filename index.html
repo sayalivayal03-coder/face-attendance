@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="mr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Face & Location Attendance</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      display: flex;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      background: #1e293b;
+      padding: 20px;
+      border-radius: 12px;
+      max-width: 440px;
+      width: 100%;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+    }
+    video {
+      width: 100%;
+      border-radius: 8px;
+      background: #000;
+      margin-top: 10px;
+    }
+    input, button {
+      width: 100%;
+      padding: 10px;
+      margin-top: 10px;
+      border-radius: 8px;
+      border: none;
+      font-size: 15px;
+      box-sizing: border-box;
+    }
+    input { background: #334155; color: #fff; }
+    .btn-row { display: flex; gap: 10px; }
+    .login-btn { background: #16a34a; color: #fff; cursor: pointer; }
+    .logout-btn { background: #dc2626; color: #fff; cursor: pointer; }
+    .verify-btn { background: #0284c7; color: #fff; cursor: pointer; }
+    button:disabled { background: #475569; cursor: not-allowed; }
+    .status {
+      margin-top: 12px;
+      padding: 10px;
+      border-radius: 8px;
+      background: #0f172a;
+      font-size: 14px;
+      line-height: 1.4;
+    }
+    .ref-preview {
+      margin-top: 8px;
+      max-height: 120px;
+      border-radius: 8px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Employee Face Check-In / Out</h2>
+
+    <label>Employee ID:</label>
+    <input type="text" id="empId" value="EMP001" />
+
+    <label>Employee Name:</label>
+    <input type="text" id="empName" value="Sayali Wayal" />
+
+    <label>Reference Photo (स्पष्ट फोटो निवडा):</label>
+    <input type="file" id="refImageInput" accept="image/*" />
+    <img id="refPreview" class="ref-preview" alt="Reference Preview" />
+
+    <video id="video" autoplay muted playsinline></video>
+
+    <button class="verify-btn" id="verifyBtn" onclick="verifyFace()" disabled>1. Verify My Face</button>
+
+    <div class="btn-row">
+      <button class="login-btn" id="loginBtn" onclick="sendAttendance('LOGIN')" disabled>2. Login</button>
+      <button class="logout-btn" id="logoutBtn" onclick="sendAttendance('LOGOUT')" disabled>3. Logout</button>
+    </div>
+
+    <div class="status" id="statusBox">Models लोड होत आहेत... कृपया थांबा.</div>
+  </div>
+
+  <script>
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby6JknzSEXzbGc48Xj-08NI1RMiKW7ZxfKCsg6rzPyp3tJ--g_T1d9YNcpF9V_cS3c2Fg/exec";
+
+    const MODEL_URL = "https://justadudewhohacks.github.io/face-api.js/models";
+    let labeledFaceDescriptors = null;
+    let isFaceVerified = false;
+    let lastMatchScore = null;
+
+    const statusBox = document.getElementById("statusBox");
+    const video = document.getElementById("video");
+
+    async function init() {
+      try {
+        await Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+        ]);
+        statusBox.innerHTML = "✅ Face models तयार आहेत. कॅमेरा सुरू करत आहे...";
+        await startCamera();
+      } catch (err) {
+        statusBox.innerHTML = "❌ Model लोड करताना अडचण: " + err.message;
+      }
+    }
+
+    async function startCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+        video.srcObject = stream;
+        statusBox.innerHTML = "📷 कॅमेरा सुरू झाला. कृपया Reference Photo निवडा.";
+      } catch (err) {
+        statusBox.innerHTML = "❌ कॅमेरा परवानगी मिळाली नाही: " + err.message;
+      }
+    }
+
+    document.getElementById("refImageInput").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const imgUrl = URL.createObjectURL(file);
+      const preview = document.getElementById("refPreview");
+      preview.src = imgUrl;
+      preview.style.display = "block";
+
+      statusBox.innerHTML = "🔍 Reference photo मधील चेहरा वाचत आहे...";
+      const img = await faceapi.fetchImage(imgUrl);
+      const detection = await faceapi
+        .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions())
+        .withFaceLandmarks()
+        .withFaceDescriptor();
+
+      if (!detection) {
+        labeledFaceDescriptors = null;
+        document.getElementById("verifyBtn").disabled = true;
+        statusBox.innerHTML = "⚠️ फोटोमध्ये स्पष्ट चेहरा दिसला नाही. दुसरा फोटो निवडा.";
+        return;
+      }
+
+      const empName = document.getElementById("empName").value || "Employee";
+      labeledFaceDescriptors = new faceapi.LabeledFaceDescriptors(empName, [detection.descriptor]);
+      document.getElementById("verifyBtn").disabled = false;
+      isFaceVerified = false;
+      document.getElementById("loginBtn").disabled = true;
+      document.getElementById("logoutBtn").disabled = true;
+      statusBox.innerHTML = "✅ Reference photo तयार! आता '1. Verify My Face' दाबा.";
+    });
+
+    async function verifyFace() {
+      if (!labeledFaceDescriptors) {
+        statusBox.innerHTML = "⚠️ आधी Reference photo निवडा.";
+        return;
+      }
+
+      statusBox.innerHTML = "⏳ कॅमेऱ्यातील चेहरा तपासत आहे...";
+      const liveDetection = await faceapi
+        .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions())
+        .withFaceLandmarks()
+        .withFaceDescriptor();
+
+      if (!liveDetection) {
+        statusBox.innerHTML = "❌ कॅमेऱ्यात चेहरा स्पष्ट दिसला नाही. चांगल्या प्रकाशात समोर पहा.";
+        return;
+      }
+
+      const faceMatcher = new faceapi.FaceMatcher(labeledFaceDescriptors, 0.55);
+      const bestMatch = faceMatcher.findBestMatch(liveDetection.descriptor);
+
+      if (bestMatch.label !== "unknown") {
+        isFaceVerified = true;
+        const similarityPct = Math.max(0, Math.round((1 - bestMatch.distance) * 100));
+        lastMatchScore = similarityPct + "%";
+        document.getElementById("loginBtn").disabled = false;
+        document.getElementById("logoutBtn").disabled = false;
+        statusBox.innerHTML = `✅ चेहरा ओळखला गेला! (Match: ${lastMatchScore})<br>आता Login किंवा Logout बटण दाबा.`;
+      } else {
+        isFaceVerified = false;
+        document.getElementById("loginBtn").disabled = true;
+        document.getElementById("logoutBtn").disabled = true;
+        statusBox.innerHTML = `❌ चेहरा जुळला नाही (Distance: ${bestMatch.distance.toFixed(2)}). Login/Logout बंद ठेवले आहे.`;
+      }
+    }
+
+    function getLocation() {
+      return new Promise((resolve) => {
+        if (!navigator.geolocation) {
+          resolve({ latitude: null, longitude: null });
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+          () => resolve({ latitude: null, longitude: null }),
+          { enableHighAccuracy: true, timeout: 10000 }
+        );
+      });
+    }
+
+    async function sendAttendance(action) {
+      if (!isFaceVerified) {
+        statusBox.innerHTML = "⚠️ आधी '1. Verify My Face' करून चेहरा व्हेरिफाय करा.";
+        return;
+      }
+
+      statusBox.innerHTML = `📍 लोकेशन घेत आहे आणि ${action} Google Sheet मध्ये पाठवत आहे...`;
+      const loc = await getLocation();
+
+      const payload = {
+        action: action,
+        empId: document.getElementById("empId").value.trim(),
+        empName: document.getElementById("empName").value.trim(),
+        latitude: loc.latitude,
+        longitude: loc.longitude,
+        confidence: lastMatchScore
+      };
+
+      try {
+        await fetch(SCRIPT_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payload)
+        });
+
+        statusBox.innerHTML = `🎉 ${action} डेटा Google Sheet मध्ये पाठवला गेला!<br>Location: ${
+          loc.latitude ? loc.latitude.toFixed(5) + ", " + loc.longitude.toFixed(5) : "Unavailable"
+        }`;
+      } catch (err) {
+        statusBox.innerHTML = "❌ डेटा पाठवताना एरर: " + err.message;
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
